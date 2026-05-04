@@ -236,14 +236,35 @@ func findFirstSubject(db repository.Repository, subject *Node) (*dbt.Entity, err
 		return nil, errors.New("subject cannot be nil")
 	}
 
-	filter, err := subjectToAsset(subject)
-	if err != nil {
-		return nil, fmt.Errorf("failed to convert subject to asset: %v", err)
+	var filter dbt.ContentFilters
+	var err error
+
+	// Only build the filter if we're not using regex matching
+	// For regex subjects, we need to fetch entities and filter in-memory
+	if subject.Regexp == nil {
+		filter, err = subjectToAsset(subject)
+		if err != nil {
+			return nil, fmt.Errorf("failed to convert subject to asset: %v", err)
+		}
 	}
 
-	ents, err := db.FindEntitiesByContent(context.Background(), subject.Type, subject.Since, 1, filter)
+	ents, err := db.FindEntitiesByContent(context.Background(), subject.Type, subject.Since, 0, filter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to find the subject in the database: %v", err)
+	}
+
+	// If regexp is set, filter in-memory using valueMatch (consistent with performWalk)
+	if subject.Regexp != nil {
+		for _, ent := range ents {
+			if valueMatch(ent.Asset.Key(), subject.Key, subject.Regexp) {
+				return ent, nil
+			}
+		}
+		return nil, fmt.Errorf("failed to match subject with regex: %s", subject.Key)
+	}
+
+	if len(ents) == 0 {
+		return nil, fmt.Errorf("no entities found matching subject: %s", subject.Key)
 	}
 	return ents[0], nil
 }
